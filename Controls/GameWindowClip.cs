@@ -8,6 +8,9 @@ public static unsafe class GameWindowClip
 {
     private static readonly List<(Vector2 Min, Vector2 Max)> Regions   = [];
     private static int                                       LastFrame = -1;
+    private static long                                      LastRefreshTick;
+    private static Vector2                                   LastViewportPos;
+    private static Vector2                                   LastViewportSize;
 
     public static IReadOnlyList<(Vector2 Min, Vector2 Max)> GetVisibleRegions()
     {
@@ -16,9 +19,19 @@ public static unsafe class GameWindowClip
         {
             return Regions;
         }
-        LastFrame = frame;
-        Regions.Clear();
         var viewport = ImGui.GetMainViewport();
+        var now = Environment.TickCount64;
+        if (Regions.Count > 0 && now - LastRefreshTick < 100 &&
+            LastViewportPos == viewport.Pos && LastViewportSize == viewport.Size)
+        {
+            LastFrame = frame;
+            return Regions;
+        }
+        LastFrame        = frame;
+        LastRefreshTick  = now;
+        LastViewportPos  = viewport.Pos;
+        LastViewportSize = viewport.Size;
+        Regions.Clear();
         Regions.Add((viewport.Pos, viewport.Pos + viewport.Size));
         var manager = RaptureAtkUnitManager.Instance();
         if (manager == null)

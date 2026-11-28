@@ -26,6 +26,7 @@ public static class Fonts
     private static string                                      CurrentPath          = string.Empty;
     private static float                                       CurrentSize;
     private static int                                         CurrentFaceIndex;
+    private static IFontHandle?                                CachedDefaultFont;
     private static IFontAtlas?                                 UIAtlas;
     private static readonly ConditionalWeakTable<IFontHandle, object> ObservedFonts = new();
     private static readonly object ObservedFontsLock = new();
@@ -92,6 +93,7 @@ public static class Fonts
             CurrentPath          = string.Empty;
             CurrentSize          = 0;
             CurrentFaceIndex     = 0;
+            CachedDefaultFont    = null;
         }
     }
 
@@ -158,14 +160,23 @@ public static class Fonts
             CurrentSize = baseSize;
             CurrentFaceIndex = faceIndex;
         }
-        var isGameFont = TryGetGameFamily(path, out var family);
-        var size = manager.GetActualFontSize(scale);
+        if (scale == 1f && CachedDefaultFont is { Available: true } cachedDefault)
+            return cachedDefault;
+        var size = scale == 1f ? baseSize : manager.GetActualFontSize(scale);
         if (!UIHandles.TryGetValue(size, out var font))
         {
+            var isGameFont = TryGetGameFamily(path, out var family);
             font = isGameFont ? CreateGameFont(family, size) : CreateFileFont(path, faceIndex, size);
             UIHandles.Add(size, font);
         }
-        return Observe(font.Available ? font : manager.GetUIFont(scale));
+        if (font.Available)
+        {
+            var observed = Observe(font);
+            if (scale == 1f)
+                CachedDefaultFont = observed;
+            return observed;
+        }
+        return Observe(manager.GetUIFont(scale));
     }
 
     public static IFontHandle CreateGameFont
@@ -237,6 +248,7 @@ public static class Fonts
             }
         }
         UIHandles.Clear();
+        CachedDefaultFont = null;
         if (errors is not null)
             throw new AggregateException("TreeToolKit 字体资源释放失败。", errors);
     }
