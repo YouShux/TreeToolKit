@@ -1,37 +1,34 @@
 # TreeToolKit
 
-TreeToolKit 集中管理原生窗口贴附、节点处理、浮层、窗口控制和字体资源，避免每个模块重复维护 KamiToolKit 细节。
+Omni Toolbox 的原生界面适配与资源管理库。
 
-| 项目 | 当前值 |
+本仓库基于上游 `KamiToolKit` 与 `OmenTools` 封装游戏原生窗口、节点、浮层与字体管理能力，供 Omni Toolbox 本体及各类扩展模块统一调用，避免在业务模块中重复处理原生 UI 生命周期细节。
+
+## 基本信息
+
+| 项目 | 说明 |
 | --- | --- |
 | 版本 | `1.0.0` |
-| 目标 | .NET 10 Windows、Dalamud API 15 |
-| 源码依赖 | TreeTools、上游 KamiToolKit 固定提交、OmenTools |
-| Omni 中用途 | 原生界面模块、字体和窗口辅助 |
+| 目标框架 | `.NET 10 Windows`、`Dalamud API 15` |
+| 上游依赖 | `TreeTools`、`KamiToolKit`、`OmenTools` |
+| 适用范围 | Omni 原生界面模块、自定义窗口、节点组件与字体管理 |
 
-## 它补上了什么
+## 核心能力
 
-| 能力 | 说明 |
+| 模块 | 职责说明 |
 | --- | --- |
-| 原生窗口 | 贴附、遮挡判断、Escape 关闭和选择确认 |
-| 节点处理 | 安全解除、销毁、Tooltip 和节点列表修复 |
-| 浮层 | 多个组件共享 Overlay 控制器，地图浮层支持可配置隐藏键 |
-| 缩放恢复 | 保留 Kami 窗口的用户缩放设置 |
-| 字体 | 游戏字体、安装字体和 Omni UI 字体句柄 |
+| `Runtime` | 管理本库字体上下文、原生窗口缩放恢复、`KamiToolKit` 接口适配及托管纹理释放 |
+| `Extensions` | 提供原生窗口贴附、安全节点解除与释放、Tooltip、折叠标题、图标及纹理区域扩展 |
+| `Nodes` | 封装预格式化文本节点与防异常下拉框、列表节点 |
+| `Windows` | 提供原生窗口控制、Escape 关闭协调与 `SelectYesno` 确认交互 |
+| `Controls` | 提供游戏窗口裁切与遮挡区域辅助 |
+| `Fonts` | 统一管理游戏字体、系统安装字体与 Omni UI 字体句柄 |
 
-TreeToolKit 与 [TreeTools](https://github.com/YouShux/TreeTools) 的职责不同：TreeTools 管理生命周期和任务，TreeToolKit 管理 Kami 原生界面资源。模块自己的窗口、节点和业务仍留在模块内。
+与 [TreeTools](https://github.com/YouShux/TreeTools) 的职责划分：`TreeTools` 负责宿主运行时、生命周期、任务调度与共享基础设施；`TreeToolKit` 专注于基于 `KamiToolKit` 的游戏原生 UI 资源与行为适配。
 
-## 原生界面链路
+## 接入方式
 
-```text
-Omni 模块
-├── TreeTools：启用作用域、任务、退出等待
-└── TreeToolKit：窗口、节点、浮层、字体
-    ├── KamiToolKit
-    └── OmenTools
-```
-
-先完成 KamiToolKit 初始化，再在框架线程创建 TreeToolKit 上下文：
+先完成 `KamiToolKit` 初始化，再在框架线程初始化 `TreeToolKit.Runtime`；卸载时先释放业务模块窗口，再等待本库异步释放，最后卸载 `KamiToolKit`。
 
 ```csharp
 TreeToolKit.Runtime? toolkit = null;
@@ -45,28 +42,23 @@ await framework.RunOnFrameworkThread(() =>
         name => name.StartsWith("MyPlugin", StringComparison.Ordinal),
         exception => pluginLog.Error(exception, "TreeToolKit 初始化失败。"));
 });
-```
 
-`ownsAddon` 用于筛选本插件拥有的原生窗口。退出时先释放模块窗口，再等待 TreeToolKit，最后释放 KamiToolKit：
-
-```csharp
+// 卸载阶段
 if (toolkit is not null)
     await toolkit.DisposeAsync();
 ```
 
-挂接到游戏窗口的节点通过 `NativeNodeDetach` 在框架线程解除并释放，随后在同帧重建窗口节点列表。组件节点的原生 `Destroy` 只销毁节点本身；适配递归释放额外托管子节点，并将碰撞根从组件的托管递归与 ULD 对象表移出，保持它存活到组件的 `Deinitialize` 和析构结束，再清除旧父指针与组件指针、释放碰撞根。不能提前释放组件析构仍会访问的内部根，也不能仅清除托管登记表。
-
-`KamiToolKitPluginInterface.Create` 在 Kami 初始化前为其 JSON 选项设置独立的类型信息 resolver。宿主最终通过该适配的 `DisposeAsync` 等待 Kami 释放，并记录剩余节点和本加载上下文的共享节点类型数。以上兼容依赖固定的 Kami 成员布局；不兼容时明确失败，不修改上游源码。
-
-全部绘制入口退出后，`SharedManifestTextures.Release` 定向移除宿主纹理缓存中属于本 collectible 加载上下文的 `(Assembly, 资源名)` 条目，并沿宿主 `ReleaseSelfReference` 释放缓存自身的引用。仍被借用的纹理保留各自引用；不强制销毁共享纹理。适配核对当前 Dalamud 缓存及引用计数方法布局，不兼容时由宿主记录清理跳过原因。
+- `ownsAddon` 用于筛选归属当前插件的原生窗口，供缩放恢复与生命周期管理使用。
+- 通过 `KamiToolKitPluginInterface.Create` 可在 `KamiToolKit` 初始化前接入独立序列化元数据配置与卸载等待。
+- 挂接到游戏原生窗口的自定义节点应使用 `NativeNodeDetach` 在框架线程安全解除并释放。
 
 ## 依赖边界
 
-| 使用场景 | 需要做什么 |
+| 接入场景 | 要求 |
 | --- | --- |
-| Omni 内使用 | Omni 已携带 TreeToolKit、TreeTools、KamiToolKit 和 OmenTools |
-| 在线 `.cs` 模块 | Omni 自动提供编译引用，作者只导入 `TreeToolKit` 命名空间 |
-| 在线 `.dll` 模块 | 使用与 Omni 相同版本的依赖编译，不打包 KamiToolKit 等共享 DLL |
-| 独立项目使用 | 当前版必须提供 TreeTools、一个兼容的 KamiToolKit 程序集和 OmenTools |
+| Omni 内置与本地模块 | 宿主已内置 `TreeToolKit`、`TreeTools`、`KamiToolKit` 与 `OmenTools`，直接引用命名空间即可 |
+| 在线 `.cs` 模块 | 宿主自动提供编译引用，仅需导入 `TreeToolKit` |
+| 在线 `.dll` 模块 | 使用与当前宿主一致的依赖版本编译，不将共享库打入模块产物 |
+| 独立插件项目 | 需同时引用兼容版本的 `TreeTools`、`KamiToolKit` 与 `OmenTools` |
 
-TreeToolKit 以 KamiToolKit 为核心。Omni 固定使用 [上游 KamiToolKit](https://github.com/MidoriKami/KamiToolKit) 提交构建和发布，不修改子模块源码，也不额外引用其他 KamiToolKit 程序集。地图浮层隐藏键、节点安全处理和窗口兼容等 Omni 差分在本库实现；当前字体与少量辅助功能还使用 OmenTools。
+本仓库仅承接原生界面侧的适配与扩展逻辑；上游 [KamiToolKit](https://github.com/MidoriKami/KamiToolKit) 与 `OmenTools` 保持固定提交，不在上游子模块内维护私有补丁。
