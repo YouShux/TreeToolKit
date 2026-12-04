@@ -27,7 +27,8 @@ public static unsafe class NativeNodeDetach
         ThreadSafety.AssertMainThread();
         node.HideTooltip();
         ClearInteractionState(nativeNode);
-        RestoreUldManagerOwnership(node);
+        var ownerAddon = GetOwnerAddon(nativeNode);
+        var ownerUldManager = RestoreUldManagerOwnership(node);
         DestroyManagedChildren(node);
         var parent = nativeNode->ParentNode;
         if (parent is not null && parent->GetNodeType() is not NodeType.Component &&
@@ -44,24 +45,38 @@ public static unsafe class NativeNodeDetach
             collisionNode->ParentNode = nativeNode;
             var children = (List<NodeBase>)ChildNodesField.GetValue(component)!;
             children.Remove(collision);
-            component.Dispose();
-            if ((AtkResNode*)component is not null)
+            try
             {
-                children.Add(collision);
-                throw new InvalidOperationException("KamiToolKit component disposal did not complete.");
-            }
+                component.Dispose();
+                if ((AtkResNode*)component is not null)
+                {
+                    children.Add(collision);
+                    throw new InvalidOperationException("KamiToolKit component disposal did not complete.");
+                }
 
-            // 组件已释放，碰撞根不再通过已失效的父节点、组件或 ULD 指针解绑。
-            collisionNode->ParentNode = null;
-            collision.LinkedComponent = null;
-            collision.Dispose();
-            if ((AtkResNode*)collision is not null)
-                throw new InvalidOperationException("KamiToolKit collision root disposal did not complete.");
+                // 组件已释放，碰撞根不再通过已失效的父节点、组件或 ULD 指针解绑。
+                collisionNode->ParentNode = null;
+                collision.LinkedComponent = null;
+                collision.Dispose();
+                if ((AtkResNode*)collision is not null)
+                    throw new InvalidOperationException("KamiToolKit collision root disposal did not complete.");
+            }
+            finally
+            {
+                RefreshOwnerNodeLists(ownerUldManager, ownerAddon);
+            }
             return true;
         }
 
-        node.DetachNode();
-        nativeNode->Destroy(true);
+        try
+        {
+            node.DetachNode();
+            nativeNode->Destroy(true);
+        }
+        finally
+        {
+            RefreshOwnerNodeLists(ownerUldManager, ownerAddon);
+        }
         return true;
     }
 
@@ -82,7 +97,8 @@ public static unsafe class NativeNodeDetach
         }
     }
 
-    // KamiToolKit 拆挂非首子节点时不会减少非组件父节点的 ChildCount，累积后游戏会按错误计数遍历节点链表。
+    // KamiToolKit 拆挂非首子节点时不会减少非组件父节点的 ChildCount，且上游批量释放会在 Unlink 前刷新绘制列表，
+    // 导致嵌套组件 UldManager.NodeList 保留已释放节点指针；这里统一清理交互态并在 Dispose 完成后重建受影响列表。
     public static bool DetachAndDispose(NodeBase? node)
     {
         if (node is null)
@@ -91,74 +107,174 @@ public static unsafe class NativeNodeDetach
         }
 
         AtkResNode* nativeNode = node;
-        if (nativeNode != null)
+        if (nativeNode is null)
         {
-            RestoreSubtreeUldManagerOwnership(node);
-
-            // 碰撞管理器缓存的悬停节点不会在节点释放时自动清除，先清掉避免同帧读到已释放节点。
-            var collisionManager = AtkStage.Instance()->AtkCollisionManager;
-            if (collisionManager != null &&
-                (AtkResNode*)collisionManager->IntersectingCollisionNode == nativeNode)
-            {
-                collisionManager->IntersectingCollisionNode = null;
-                collisionManager->IntersectingAddon         = null;
-            }
-
-            var parent = nativeNode->ParentNode;
-            if (parent != null &&
-                parent->GetNodeType() is not NodeType.Component &&
-                parent->ChildNode != nativeNode &&
-                parent->ChildCount > 0)
-            {
-                parent->ChildCount--;
-            }
+            node.Dispose();
+            return false;
         }
 
-        node.Dispose();
-        return nativeNode != null;
+        ThreadSafety.AssertMainThread();
+        node.HideTooltip();
+        ClearInteractionState(nativeNode);
+
+        var subtreeNodes = new HashSet<nint>();
+        CollectSubtreeNativeNodes(node, subtreeNodes);
+
+        var affectedManagers = new HashSet<nint>();
+        var ownerAddon = GetOwnerAddon(nativeNode);
+        RestoreSubtreeUldManagerOwnership(node, subtreeNodes, affectedManagers);
+
+        var parent = nativeNode->ParentNode;
+        if (parent != null &&
+            parent->GetNodeType() is not NodeType.Component &&
+            parent->ChildNode != nativeNode &&
+            parent->ChildCount > 0)
+        {
+            parent->ChildCount--;
+        }
+
+        try
+        {
+            node.Dispose();
+        }
+        finally
+        {
+            RefreshAffectedNodeLists(affectedManagers, ownerAddon);
+        }
+
+        return true;
     }
 
-    private static void RestoreSubtreeUldManagerOwnership(NodeBase node)
+    private static void CollectSubtreeNativeNodes(NodeBase node, HashSet<nint> subtreeNodes)
     {
-        if ((AtkResNode*)node is null)
-            return;
+        AtkResNode* nativeNode = node;
+        if (nativeNode is not null)
+            subtreeNodes.Add((nint)nativeNode);
 
-        RestoreUldManagerOwnership(node);
         if (ChildNodesField.GetValue(node) is not List<NodeBase> children)
             throw new InvalidOperationException("KamiToolKit managed node ownership is unavailable.");
 
         foreach (var child in children)
-            RestoreSubtreeUldManagerOwnership(child);
+            CollectSubtreeNativeNodes(child, subtreeNodes);
     }
 
-    private static void RestoreUldManagerOwnership(NodeBase node)
+    private static void RestoreSubtreeUldManagerOwnership
+    (
+        NodeBase      node,
+        HashSet<nint> subtreeNodes,
+        HashSet<nint> affectedManagers
+    )
+    {
+        if ((AtkResNode*)node is null)
+            return;
+
+        RestoreUldManagerOwnership(node, subtreeNodes, affectedManagers);
+        if (ChildNodesField.GetValue(node) is not List<NodeBase> children)
+            throw new InvalidOperationException("KamiToolKit managed node ownership is unavailable.");
+
+        foreach (var child in children)
+            RestoreSubtreeUldManagerOwnership(child, subtreeNodes, affectedManagers);
+    }
+
+    private static AtkUldManager* RestoreUldManagerOwnership
+    (
+        NodeBase       node,
+        HashSet<nint>? subtreeNodes     = null,
+        HashSet<nint>? affectedManagers = null
+    )
     {
         AtkResNode* nativeNode = node;
+        if (nativeNode is null)
+            return null;
+
         AtkUldManager* owner = null;
+        AtkResNode* ownerComponentNode = null;
 
         for (var parent = nativeNode->ParentNode; parent is not null; parent = parent->ParentNode)
         {
             if (parent->GetNodeType() is not NodeType.Component)
                 continue;
 
-            owner = &((AtkComponentNode*)parent)->Component->UldManager;
+            var component = ((AtkComponentNode*)parent)->Component;
+            if (component is not null)
+            {
+                owner = &component->UldManager;
+                ownerComponentNode = parent;
+            }
             break;
         }
 
         if (owner is null)
         {
-            var unitManager = RaptureAtkUnitManager.Instance();
-            var addon = unitManager is null ? null : unitManager->GetAddonByNode(nativeNode);
+            var addon = GetOwnerAddon(nativeNode);
             if (addon is not null)
                 owner = &addon->UldManager;
         }
 
         ParentUldManagerProperty.SetValue(node, Pointer.Box(owner, typeof(AtkUldManager*)));
+        if (owner is not null &&
+            affectedManagers is not null &&
+            (ownerComponentNode is null || subtreeNodes is null || !subtreeNodes.Contains((nint)ownerComponentNode)))
+        {
+            affectedManagers.Add((nint)owner);
+        }
+
+        return owner;
+    }
+
+    private static AtkUnitBase* GetOwnerAddon(AtkResNode* nativeNode)
+    {
+        if (nativeNode is null)
+            return null;
+
+        var unitManager = RaptureAtkUnitManager.Instance();
+        return unitManager is null ? null : unitManager->GetAddonByNode(nativeNode);
+    }
+
+    private static void RefreshOwnerNodeLists(AtkUldManager* ownerUldManager, AtkUnitBase* ownerAddon)
+    {
+        RefreshUldManagerDrawList(ownerUldManager);
+
+        if (ownerAddon is not null)
+        {
+            if (ownerUldManager != &ownerAddon->UldManager)
+                RefreshUldManagerDrawList(&ownerAddon->UldManager);
+
+            ownerAddon->UpdateCollisionNodeList(false);
+        }
+    }
+
+    private static void RefreshAffectedNodeLists(HashSet<nint> affectedManagers, AtkUnitBase* ownerAddon)
+    {
+        foreach (var managerAddress in affectedManagers)
+            RefreshUldManagerDrawList((AtkUldManager*)managerAddress);
+
+        if (ownerAddon is not null)
+        {
+            if (!affectedManagers.Contains((nint)(&ownerAddon->UldManager)))
+                RefreshUldManagerDrawList(&ownerAddon->UldManager);
+
+            ownerAddon->UpdateCollisionNodeList(false);
+        }
+    }
+
+    private static void RefreshUldManagerDrawList(AtkUldManager* manager)
+    {
+        if (manager is not null &&
+            manager->RootNode is not null &&
+            manager->ResourceFlags.HasFlag(AtkUldManagerResourceFlag.Initialized))
+        {
+            manager->UpdateDrawNodeList();
+        }
     }
 
     private static void ClearInteractionState(AtkResNode* nativeNode)
     {
-        var collisionManager = AtkStage.Instance()->AtkCollisionManager;
+        var stage = AtkStage.Instance();
+        if (stage is null)
+            return;
+
+        var collisionManager = stage->AtkCollisionManager;
         if (collisionManager is not null)
         {
             var hovered = (AtkResNode*)collisionManager->IntersectingCollisionNode;
@@ -171,13 +287,16 @@ public static unsafe class NativeNodeDetach
             }
         }
 
-        var stage = AtkStage.Instance();
-        var focused = stage->AtkInputManager->FocusedNode;
-        var ancestor = focused;
-        while (ancestor is not null && ancestor != nativeNode)
-            ancestor = ancestor->ParentNode;
-        if (ancestor is not null)
-            stage->ClearNodeFocus(focused);
+        if (stage->AtkInputManager is not null)
+        {
+            var focused = stage->AtkInputManager->FocusedNode;
+            var ancestor = focused;
+            while (ancestor is not null && ancestor != nativeNode)
+                ancestor = ancestor->ParentNode;
+            if (ancestor is not null)
+                stage->ClearNodeFocus(focused);
+        }
+
         stage->ClearNodeFocus(nativeNode);
     }
 
