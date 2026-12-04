@@ -1,7 +1,8 @@
 using FFXIVClientStructs.FFXIV.Client.UI;
 using FFXIVClientStructs.FFXIV.Component.GUI;
-using KamiToolKit.Interfaces;
-using KamiToolKit.Nodes;
+using KamiToolKit.Core.Interfaces;
+using KamiToolKit.UI.Nodes;
+using KamiToolKit.UI.Nodes.Layout;
 
 namespace TreeToolKit;
 
@@ -39,8 +40,6 @@ public sealed unsafe class SafeListNode<T, TU> : ListNode<T, TU>
     {
         var manager = RaptureAtkUnitManager.Instance();
         var addon = manager is null ? null : manager->GetAddonByNode(this);
-        NativeNodeDetach.DetachAndDestroy(UpwardsNavNode);
-        NativeNodeDetach.DetachAndDestroy(DownwardsNavNode);
         foreach (var node in OptionNodes)
             NativeNodeDetach.DetachAndDestroy(node);
         return addon;

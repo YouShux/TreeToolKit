@@ -4,8 +4,8 @@ using Dalamud.Game.ClientState.Keys;
 using Dalamud.Plugin.Services;
 using FFXIVClientStructs.FFXIV.Client.UI;
 using FFXIVClientStructs.FFXIV.Component.GUI;
-using KamiToolKit.Classes;
-using KamiToolKit.MapOverlay;
+using KamiToolKit.Data;
+using KamiToolKit.UI.Overlays.MapOverlay;
 using OmenTools;
 using TreeTools.Lifecycle;
 

@@ -1,4 +1,4 @@
-using KamiToolKit.Nodes;
+using KamiToolKit.UI.Nodes;
 
 namespace TreeToolKit;
 
@@ -7,6 +7,8 @@ namespace TreeToolKit;
 /// </summary>
 public class PreformattedTextNode : TextNode
 {
+    public PreformattedTextNode() => LineSpacing = 12;
+
     protected override void OnSizeChanged()
     {
         // 保留调用方已生成的换行、缩进与原生文本缓冲。

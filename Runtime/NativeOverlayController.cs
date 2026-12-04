@@ -1,4 +1,4 @@
-using KamiToolKit.UiOverlay;
+using KamiToolKit.UI.Overlays.UiOverlay;
 
 namespace TreeToolKit;
 

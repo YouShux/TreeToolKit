@@ -1,5 +1,5 @@
 using FFXIVClientStructs.FFXIV.Component.GUI;
-using KamiToolKit.BaseTypes;
+using KamiToolKit.Core.Primitives;
 using OmenTools.Extensions;
 
 namespace TreeToolKit;

@@ -2,8 +2,8 @@ using System.Reflection;
 using Dalamud.Utility;
 using FFXIVClientStructs.FFXIV.Client.UI;
 using FFXIVClientStructs.FFXIV.Component.GUI;
-using KamiToolKit.BaseTypes;
-using KamiToolKit.Extensions;
+using KamiToolKit.Core.Extensions;
+using KamiToolKit.Core.Primitives;
 
 namespace TreeToolKit;
 

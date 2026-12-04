@@ -23,7 +23,7 @@ public class KamiToolKitPluginInterface : DispatchProxy
         string                  configDirectory
     )
     {
-        var configType = typeof(KamiToolKitLibrary).Assembly.GetType("KamiToolKit.Classes.AddonConfigFile", true)!;
+        var configType = typeof(KamiToolKitLibrary).Assembly.GetType("KamiToolKit.Services.AddonConfig.AddonConfigFile", true)!;
         var optionsField = configType.GetField("SerializerOptions", BindingFlags.Static | BindingFlags.NonPublic);
         if (optionsField?.GetValue(null) is not JsonSerializerOptions options)
             throw new InvalidOperationException("KamiToolKit JSON options must be prepared before initialization.");

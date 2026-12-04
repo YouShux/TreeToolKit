@@ -1,6 +1,6 @@
 using System.Runtime.CompilerServices;
 using FFXIVClientStructs.FFXIV.Component.GUI;
-using KamiToolKit.BaseTypes;
+using KamiToolKit.Core.Primitives;
 using Lumina.Text.ReadOnly;
 using OmenTools.Extensions;
 
