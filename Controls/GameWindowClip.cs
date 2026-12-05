@@ -46,13 +46,17 @@ public static unsafe class GameWindowClip
             if (addon == null || (addon->UiFlags & UiFlags.Chat) != 0 ||
                 !addon->IsVisible || addon->RootNode == null ||
                 !addon->RootNode->IsVisible() || (addon->VisibilityFlags & 5) != 0 ||
-                addon->WindowNode == null || !addon->WindowNode->IsVisible())
+                !HasVisibleWindowBounds(addon))
             {
                 continue;
             }
 
             Bounds bounds;
             addon->GetWindowBounds(&bounds);
+            if (bounds.Pos1.X >= bounds.Pos2.X || bounds.Pos1.Y >= bounds.Pos2.Y)
+            {
+                continue;
+            }
             var minimum = viewport.Pos + new Vector2(bounds.Pos1.X, bounds.Pos1.Y);
             var maximum = viewport.Pos + new Vector2(bounds.Pos2.X, bounds.Pos2.Y);
             for (var regionIndex = Regions.Count - 1; regionIndex >= 0; regionIndex--)
@@ -82,7 +86,7 @@ public static unsafe class GameWindowClip
     )
     {
         var manager = RaptureAtkUnitManager.Instance();
-        if (manager == null)
+        if (manager == null || source == null)
             return false;
 
         var units = &manager->AllLoadedUnitsList;
@@ -91,19 +95,37 @@ public static unsafe class GameWindowClip
             var addon = units->Entries[index].Value;
             if (addon == null || addon == source || (addon->UiFlags & UiFlags.Chat) != 0 ||
                 !addon->IsVisible || addon->RootNode == null || !addon->RootNode->IsVisible() ||
-                (addon->VisibilityFlags & 5) != 0 || addon->WindowNode == null ||
-                !addon->WindowNode->IsVisible() ||
-                addon->DepthLayer < source->DepthLayer ||
-                addon->DepthLayer == source->DepthLayer && addon->DrawOrderIndex <= source->DrawOrderIndex)
+                (addon->VisibilityFlags & 5) != 0 || !HasVisibleWindowBounds(addon) ||
+                !IsInFrontOf(addon, source))
                 continue;
 
             Bounds bounds;
             addon->GetWindowBounds(&bounds);
+            if (bounds.Pos1.X >= bounds.Pos2.X || bounds.Pos1.Y >= bounds.Pos2.Y)
+                continue;
             if (minimum.X < bounds.Pos2.X && maximum.X > bounds.Pos1.X &&
                 minimum.Y < bounds.Pos2.Y && maximum.Y > bounds.Pos1.Y)
                 return true;
         }
         return false;
+    }
+
+    private static bool HasVisibleWindowBounds(AtkUnitBase* addon) =>
+        (addon->WindowCollisionNode != null && addon->WindowCollisionNode->AtkResNode.IsVisible()) ||
+        (addon->WindowNode != null && addon->WindowNode->AtkResNode.IsVisible());
+
+    // 游戏 UpdateDrawOrderIndexes 从顶层向下、同层从前向后递增分配 DrawOrderIndex，值越小越靠前。
+    private static bool IsInFrontOf
+    (
+        AtkUnitBase* candidate,
+        AtkUnitBase* source
+    )
+    {
+        if (candidate->DepthLayer != source->DepthLayer)
+            return candidate->DepthLayer > source->DepthLayer;
+
+        return candidate->DrawOrderIndex != 0 && source->DrawOrderIndex != 0 &&
+               candidate->DrawOrderIndex < source->DrawOrderIndex;
     }
 
     private static void Add
