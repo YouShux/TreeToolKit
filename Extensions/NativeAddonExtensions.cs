@@ -1,6 +1,8 @@
 using Dalamud.Utility;
+using FFXIVClientStructs.FFXIV.Client.UI;
 using FFXIVClientStructs.FFXIV.Component.GUI;
 using KamiToolKit.Core.Primitives;
+using OmenTools.Extensions;
 
 namespace TreeToolKit;
 
@@ -18,5 +20,28 @@ public static unsafe class NativeAddonExtensions
 
         AtkUnitBase* addon = window;
         addon->Focus();
+    }
+
+    /// <summary>
+    /// 判断原生界面当前是否处于会被游戏实际绘制的状态。
+    /// 遵循原生 <c>AtkUnitManager::Draw</c> 的渲染门禁（含“隐藏详细信息”写入的 <see cref="AtkUnitBase.VisibilityFlags"/> 与隐藏 UI 模式）。
+    /// </summary>
+    public static bool IsDrawn(AtkUnitBase* addon)
+    {
+        if (addon == null ||
+            !addon->IsAddonAndNodesReady() ||
+            (addon->Flags1A0 & 0x14) != 0x14 ||
+            (addon->VisibilityFlags & 0xFFF) != 0 ||
+            addon->Alpha == 0 ||
+            addon->RootNode == null ||
+            !addon->RootNode->IsVisible())
+        {
+            return false;
+        }
+
+        var manager = RaptureAtkUnitManager.Instance();
+        return manager == null ||
+               !manager->Flags.HasFlag(AtkUnitManagerFlags.UiHidden) ||
+               addon->IgnoreUIDisplayMode;
     }
 }
