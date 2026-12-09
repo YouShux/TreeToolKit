@@ -30,10 +30,6 @@ public static unsafe class NativeNodeDetach
         var ownerAddon = GetOwnerAddon(nativeNode);
         var ownerUldManager = RestoreUldManagerOwnership(node);
         DestroyManagedChildren(node);
-        var parent = nativeNode->ParentNode;
-        if (parent is not null && parent->GetNodeType() is not NodeType.Component &&
-            parent->ChildNode != nativeNode && parent->ChildCount > 0)
-            parent->ChildCount--;
 
         if (node is ComponentNode component)
         {
@@ -97,8 +93,7 @@ public static unsafe class NativeNodeDetach
         }
     }
 
-    // KamiToolKit 拆挂非首子节点时不会减少非组件父节点的 ChildCount，且上游批量释放会在 Unlink 前刷新绘制列表，
-    // 导致嵌套组件 UldManager.NodeList 保留已释放节点指针；这里统一清理交互态并在 Dispose 完成后重建受影响列表。
+    // 清理交互态并补齐子树 ParentUldManager 后交由上游 Dispose 完成对象表移除、拆挂与绘制列表重建，再同步刷新宿主碰撞列表。
     public static bool DetachAndDispose(NodeBase? node)
     {
         if (node is null)
@@ -117,21 +112,8 @@ public static unsafe class NativeNodeDetach
         node.HideTooltip();
         ClearInteractionState(nativeNode);
 
-        var subtreeNodes = new HashSet<nint>();
-        CollectSubtreeNativeNodes(node, subtreeNodes);
-
-        var affectedManagers = new HashSet<nint>();
         var ownerAddon = GetOwnerAddon(nativeNode);
-        RestoreSubtreeUldManagerOwnership(node, subtreeNodes, affectedManagers);
-
-        var parent = nativeNode->ParentNode;
-        if (parent != null &&
-            parent->GetNodeType() is not NodeType.Component &&
-            parent->ChildNode != nativeNode &&
-            parent->ChildCount > 0)
-        {
-            parent->ChildCount--;
-        }
+        RestoreSubtreeUldManagerOwnership(node);
 
         try
         {
@@ -139,56 +121,32 @@ public static unsafe class NativeNodeDetach
         }
         finally
         {
-            RefreshAffectedNodeLists(affectedManagers, ownerAddon);
+            RefreshOwnerAddonLists(ownerAddon);
         }
 
         return true;
     }
 
-    private static void CollectSubtreeNativeNodes(NodeBase node, HashSet<nint> subtreeNodes)
-    {
-        AtkResNode* nativeNode = node;
-        if (nativeNode is not null)
-            subtreeNodes.Add((nint)nativeNode);
-
-        if (ChildNodesField.GetValue(node) is not List<NodeBase> children)
-            throw new InvalidOperationException("KamiToolKit managed node ownership is unavailable.");
-
-        foreach (var child in children)
-            CollectSubtreeNativeNodes(child, subtreeNodes);
-    }
-
-    private static void RestoreSubtreeUldManagerOwnership
-    (
-        NodeBase      node,
-        HashSet<nint> subtreeNodes,
-        HashSet<nint> affectedManagers
-    )
+    private static void RestoreSubtreeUldManagerOwnership(NodeBase node)
     {
         if ((AtkResNode*)node is null)
             return;
 
-        RestoreUldManagerOwnership(node, subtreeNodes, affectedManagers);
+        RestoreUldManagerOwnership(node);
         if (ChildNodesField.GetValue(node) is not List<NodeBase> children)
             throw new InvalidOperationException("KamiToolKit managed node ownership is unavailable.");
 
         foreach (var child in children)
-            RestoreSubtreeUldManagerOwnership(child, subtreeNodes, affectedManagers);
+            RestoreSubtreeUldManagerOwnership(child);
     }
 
-    private static AtkUldManager* RestoreUldManagerOwnership
-    (
-        NodeBase       node,
-        HashSet<nint>? subtreeNodes     = null,
-        HashSet<nint>? affectedManagers = null
-    )
+    private static AtkUldManager* RestoreUldManagerOwnership(NodeBase node)
     {
         AtkResNode* nativeNode = node;
         if (nativeNode is null)
             return null;
 
         AtkUldManager* owner = null;
-        AtkResNode* ownerComponentNode = null;
 
         for (var parent = nativeNode->ParentNode; parent is not null; parent = parent->ParentNode)
         {
@@ -197,10 +155,7 @@ public static unsafe class NativeNodeDetach
 
             var component = ((AtkComponentNode*)parent)->Component;
             if (component is not null)
-            {
                 owner = &component->UldManager;
-                ownerComponentNode = parent;
-            }
             break;
         }
 
@@ -212,13 +167,6 @@ public static unsafe class NativeNodeDetach
         }
 
         ParentUldManagerProperty.SetValue(node, Pointer.Box(owner, typeof(AtkUldManager*)));
-        if (owner is not null &&
-            affectedManagers is not null &&
-            (ownerComponentNode is null || subtreeNodes is null || !subtreeNodes.Contains((nint)ownerComponentNode)))
-        {
-            affectedManagers.Add((nint)owner);
-        }
-
         return owner;
     }
 
@@ -244,18 +192,13 @@ public static unsafe class NativeNodeDetach
         }
     }
 
-    private static void RefreshAffectedNodeLists(HashSet<nint> affectedManagers, AtkUnitBase* ownerAddon)
+    private static void RefreshOwnerAddonLists(AtkUnitBase* ownerAddon)
     {
-        foreach (var managerAddress in affectedManagers)
-            RefreshUldManagerDrawList((AtkUldManager*)managerAddress);
+        if (ownerAddon is null)
+            return;
 
-        if (ownerAddon is not null)
-        {
-            if (!affectedManagers.Contains((nint)(&ownerAddon->UldManager)))
-                RefreshUldManagerDrawList(&ownerAddon->UldManager);
-
-            ownerAddon->UpdateCollisionNodeList(false);
-        }
+        RefreshUldManagerDrawList(&ownerAddon->UldManager);
+        ownerAddon->UpdateCollisionNodeList(false);
     }
 
     private static void RefreshUldManagerDrawList(AtkUldManager* manager)
