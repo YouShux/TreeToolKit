@@ -2,12 +2,22 @@ using Dalamud.Utility;
 using FFXIVClientStructs.FFXIV.Client.UI;
 using FFXIVClientStructs.FFXIV.Component.GUI;
 using KamiToolKit.Core.Primitives;
+using KamiToolKit.UI.Nodes.Components;
 using OmenTools.Extensions;
 
 namespace TreeToolKit;
 
 public static unsafe class NativeAddonExtensions
 {
+    /// <summary>清空并隐藏窗口标题栏文字与分隔线，用于满足 KamiToolKit 非空 Title 校验的无标题原生窗口。</summary>
+    public static void HideTitleHeader(this WindowNode window)
+    {
+        window.SetTitle(string.Empty, string.Empty);
+        window.TitleNode.IsVisible        = false;
+        window.SubtitleNode.IsVisible     = false;
+        window.DividingLineNode.IsVisible = false;
+    }
+
     /// <summary>打开窗口；已打开时将其置于前台。必须在游戏主线程调用。</summary>
     public static void OpenOrFocus(this NativeAddon window)
     {
