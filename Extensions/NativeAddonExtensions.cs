@@ -9,7 +9,7 @@ namespace TreeToolKit;
 
 public static unsafe class NativeAddonExtensions
 {
-    /// <summary>清空并隐藏窗口标题栏文字与分隔线，用于满足 KamiToolKit 非空 Title 校验的无标题原生窗口。</summary>
+    /// <summary>清空并隐藏原生窗口的标题文字、副标题与标题栏分隔线。</summary>
     public static void HideTitleHeader(this WindowNode window)
     {
         window.SetTitle(string.Empty, string.Empty);

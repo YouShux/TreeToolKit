@@ -1,10 +1,12 @@
 using KamiToolKit.UI.Overlays.UiOverlay;
+using OmenTools;
 
 namespace TreeToolKit;
 
 public sealed class NativeOverlayController : IDisposable
 {
     private static OverlayController? SharedController;
+    private static Task?              SharedEnableTask;
     private static int                OwnerCount;
 
     private readonly OverlayController controller;
@@ -13,7 +15,13 @@ public sealed class NativeOverlayController : IDisposable
 
     public NativeOverlayController()
     {
-        controller = SharedController ??= new();
+        if (SharedController is null)
+        {
+            var created      = new OverlayController();
+            SharedEnableTask = created.EnableAsync();
+            SharedController = created;
+        }
+        controller = SharedController;
         OwnerCount++;
     }
 
@@ -49,17 +57,43 @@ public sealed class NativeOverlayController : IDisposable
         OwnerCount--;
         if (OwnerCount == 0)
         {
+            var enableTask   = SharedEnableTask;
             SharedController = null;
-            try
+            SharedEnableTask = null;
+            if (enableTask is { IsCompleted: false })
             {
-                controller.Dispose();
+                _ = DisposeAfterEnableAsync(controller, enableTask);
             }
-            catch (Exception exception)
+            else
             {
-                (errors ??= []).Add(exception);
+                try
+                {
+                    controller.Dispose();
+                }
+                catch (Exception exception)
+                {
+                    (errors ??= []).Add(exception);
+                }
             }
         }
         if (errors is not null)
             throw new AggregateException("TreeToolKit 浮层节点释放失败。", errors);
+    }
+
+    private static async Task DisposeAfterEnableAsync
+    (
+        OverlayController instance,
+        Task              enableTask
+    )
+    {
+        try
+        {
+            await enableTask.ConfigureAwait(false);
+        }
+        catch
+        {
+        }
+
+        await DService.Instance().Framework.RunOnFrameworkThread(instance.Dispose).ConfigureAwait(false);
     }
 }
